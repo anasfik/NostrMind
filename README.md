@@ -8,208 +8,123 @@
   <img src="docs/screenshots/nostrmind-dashboard.png" alt="NostrMind dashboard preview" width="100%" />
 </p>
 
-**Turn Nostr noise into verified opportunities — automatically.**
+NostrMind is a config-driven TypeScript worker for monitoring Nostr relay events.
+It applies local watchlist filters, classifies candidate events with a configured
+AI provider, stores results in SQLite, and optionally sends a Nostr DM to a
+configured recipient. A local dashboard lets operators inspect and manage
+watchlists and insights. AI classification is an aid to review, not independent
+verification of facts or an automated endorsement of suggested actions.
 
-NostrMind is a config-driven, AI-powered intelligence worker for Nostr.
-It runs 24/7, filters high-volume relay traffic, scores relevance with your chosen AI stack, stores structured insights in SQLite, and can instantly DM you when a high-value signal appears.
+## Quick start (local, no external requests to start)
 
-Built for builders, founders, researchers, and teams that need signal fast.
-
----
-
-## Why NostrMind gets attention
-
-- **Practical ROI**: catches opportunities and trend shifts while you sleep.
-- **Low-friction ops**: one simple config, one process, one Docker compose.
-- **Local-first economics**: run Ollama locally, fail over to cloud AI only when needed.
-- **Agent-ready API**: query previously validated insights via a bridge endpoint.
-- **Production-minded core**: deduplication, throttled AI queue, persistent history, live dashboard.
-
----
-
-## Who it is for
-
-- **Founders / GTM teams**: watch for lead intent, product mentions, competitor chatter.
-- **Crypto / market analysts**: monitor specific narratives (e.g. Bitcoin L2s) with strict filtering.
-- **Open-source teams**: track project mentions and community feedback in real time.
-- **AI agent builders**: consume curated signals instead of raw relay firehose.
-- **Nostr power users**: tame the noise and surface only what matters to you.
-
----
-
-## Usage by example
-
-### 1) Lead generation while you sleep
-
-You run a dev agency and want inbound opportunities.
-NostrMind tracks hiring intent, urgent build requests, and collaboration posts, then surfaces only high-intent signals you can act on immediately.
-
-### 2) Narrative tracking for market conviction
-
-You are watching a theme like Bitcoin L2 momentum.
-NostrMind filters noise, validates discussion quality with AI, and highlights the conversations most likely to move sentiment.
-
-### 3) Brand + product mention radar
-
-You are launching a product and need fast feedback loops.
-NostrMind catches meaningful mentions, complaints, and praise so your team can respond early, improve messaging, and build stronger community trust.
-
-### 4) Founder command center
-
-You manage multiple goals at once (sales, reputation, trends).
-NostrMind lets you run multiple monitoring tracks in one place, so your attention goes to validated opportunities instead of endless scrolling.
-
----
-
-## Config customization (no-code control)
-
-NostrMind is designed so non-developers can still shape outcomes precisely.
-
-You can customize:
-
-- **What matters**: define the exact topics and intent you care about.
-- **How strict matching should be**: broad discovery vs high-precision alerts.
-- **How often signals are evaluated**: balance speed and cost.
-- **How alerts are phrased**: tailor tone for yourself or your team.
-- **How private or cloud-based your setup is**: choose local-first, cloud-first, or hybrid.
-
-This gives teams strategic control without rebuilding infrastructure.
-
----
-
-## How it works (3-stage signal pipeline)
-
-1. **Relay ingestion**: subscribes to configured Nostr relays.
-2. **Quick filter sieve**: cheap local filtering + processed-event dedup.
-3. **AI intelligence gate**: strict pass/fail decision with clear reasoning and action suggestions.
-
-Only meaningful events become insights. Everything else is dropped early for cost and speed.
-
----
-
-## Quick start
-
-### 1) Install
+Use a supported Node.js installation compatible with the dependencies (Node.js
+22.12+ is recommended), npm, and a local filesystem. The example starts with
+no monitored relays, inactive example watchlists, Ollama as the sole model
+provider, and no notifications. It can start and display an empty dashboard
+without a running Ollama server. Enable monitoring explicitly when ready.
 
 ```bash
-npm install
-```
-
-### 2) Create config
-
-```bash
+npm ci
+mkdir -p data
 cp nostr-mind.config.json.example nostr-mind.config.json
-```
-
-### 3) Edit config
-
-Configure:
-
-- your monitoring goals
-- your preferred AI mode
-- your notification destination
-- your watch themes
-
-### 4) Run
-
-```bash
-npm run dev
-```
-
-Dashboard: http://localhost:3000
-
-Production:
-
-```bash
+chmod 600 nostr-mind.config.json
 npm run build
 npm start
 ```
 
----
+Open http://127.0.0.1:3000. For development, use `npm run dev` instead.
+`npm test` exercises deterministic local fixtures and mocked notification and
+provider integrations. It does not prove live relay or model availability.
 
-## Docker (recommended for 24/7)
+### Enable monitoring intentionally
+
+1. Install and run Ollama with the model specified by `ai.ollama.model` (or
+   select another model actually available on your instance). The default
+   `ai.ollama.baseUrl` is `http://localhost:11434`.
+2. Set `nostrRelays` to relay URLs that you intend to monitor, and enable an
+   appropriate watchlist. For example, configure one or two trusted public
+   relays and a kind-1 watchlist with keywords for a relevant product or topic.
+3. Restart the worker after changing config. Watchlists are initially seeded
+   into SQLite; existing watchlist IDs retain their dashboard-managed state,
+   so change those existing entries through the dashboard. A config restart
+   does not overwrite existing watchlist edits or remove entries.
+4. Keep a finite `ai.rpm` (requests per minute). The queue limits concurrent
+   work and sheds incoming events during overload; it does not guarantee
+   complete event collection. A value of 0 disables rate limiting.
+
+The config file is read from `NOSTR_MIND_CONFIG` or the default
+`./nostr-mind.config.json`; legacy `NOSTR_CLAW_CONFIG` and `nostr-claw.config.json`
+are supported. `dbPath` and `logFilePath` are relative to the config file unless
+absolute; create their parent directories before startup.
+
+## Docker
+
+With Docker Compose installed, create the config and data directory as above;
+you do not need a host npm installation for the container build. Run:
 
 ```bash
 docker compose up -d --build
 ```
 
-Mounts:
+Compose mounts the config read-only and `./data` for SQLite/log storage. The
+host dashboard is published only at `127.0.0.1:3000`. The worker makes the
+container listener reachable through the mapped port. For a remote server,
+use a controlled tunnel or private, authenticated access rather than a public
+port. Docker network namespaces do not share host `localhost`: if using
+Ollama in a separate container, set `ai.ollama.baseUrl` to its reachable service
+address (the Compose file includes an optional Ollama service example).
 
-- `./nostr-mind.config.json` → `/app/nostr-mind.config.json` (read-only)
-- `./data` → `/app/data`
+## AI providers, data and alerts
 
-Port:
+The primary provider and optional ordered fallbacks use the `ai` config.
+Supported adapters are Ollama, OpenAI, OpenRouter and Gemini. By default the
+starter uses Ollama only. Configure cloud providers and their `apiKey` fields
+only when you deliberately accept their data processing and potential charges.
+The configured provider receives the watchlist prompt and event data, including
+content, tags, author identifier and timestamps. Fallback providers may
+receive the same data when the primary fails. Local Ollama keeps that AI step
+local only if the configured endpoint is actually local; monitoring still
+connects to the relays you chose.
 
-- `3000:3000`
+The worker records processed-event metadata and AI decisions in SQLite, full
+matching event content in insights, and evaluated event content plus decision
+messages in the processing log. The dashboard and live stream display event
+and classification data. Store data on a protected filesystem, restrict access
+and maintain your own retention/backups; do not assume automatic purging of logs
+or all insight history. Do not put secrets in watchlist prompts or monitor
+private data without appropriate permission.
 
----
+### DM alerts (optional)
 
-## Intelligence modes
+By default the `notifications` object is empty. To enable alerts, set
+`notifications.recipientNpub` to a valid public Nostr key (`npub`) belonging to
+an intended, consenting recipient. The notifier creates a dedicated sender
+identity and persists its private key in SQLite, unless a dedicated sender
+`nsec` is supplied through `notifications.senderNsec`. Treat config files,
+logs and database backups as sensitive and never commit them. Do not use a
+primary personal signing key as a notifier key.
 
-- **Private-first**: run mostly local for maximum control.
-- **Cloud-accelerated**: prioritize speed and strongest model quality.
-- **Hybrid**: default local and fall back to cloud when needed.
+Enabling notifications can publish a sender profile when one does not exist.
+For matching events, the notifier uses gift-wrapped Nostr DMs and may discover
+recipient DM relays. Alerts can contain event previews, model-generated
+summaries, links and suggested next steps. Relay delivery and client support
+are not guaranteed; review unfamiliar links and suggestions before acting.
+The worker does not independently contact authors or perform suggested actions.
 
-Choose the mode that fits your budget, privacy needs, and expected volume.
+## API and dashboard
 
----
+The local dashboard serves operational stats, watchlists, insights and a live
+stream. An integration can query stored insights through `POST /bridge/query`
+with JSON such as `{ "query": "nostrmind", "limit": 10 }`. The result is
+stored model-classified evidence, not a confirmed opportunity. Run the dashboard
+only in a trusted access boundary; set `dashboard.enabled` to `false` if it
+is not required. Public or multi-tenant deployments need separate access
+control, review and operational safeguards.
 
-## API + dashboard
+## Project status and rights
 
-When dashboard is enabled, you get a live operational view of:
-
-- overall system health
-- signal volume and trend movement
-- watch performance across active monitoring tracks
-- real-time event activity
-
-This makes NostrMind easy to trust in production and easy to demo to clients or stakeholders.
-
----
-
-## DM alerts that feel actionable
-
-NostrMind can send instant, high-context alerts when a strong match is detected.
-
-Each alert can include:
-
-- what was found
-- why it matters
-- where to jump in
-- what to do next
-
-The result is notifications that drive action, not just awareness.
-
----
-
-## Example watchlist ideas
-
-- "Find posts where teams are actively hiring TypeScript backend developers."
-- "Track strong mentions of my product or brand names."
-- "Alert me to meaningful discussions around Bitcoin L2 scaling narratives."
-- "Detect recurring complaints that reveal product gaps in a niche."
-
----
-
-## Reliability notes
-
-- Processed events are tracked per watchlist to avoid duplicate work.
-- Config watchlists are seeded without overwriting dashboard-managed entries.
-- AI throughput is rate-limited with a queue and backpressure handling.
-- Restart after config changes.
-
----
-
-## Security
-
-- Never commit API keys or private keys.
-- Treat notification keys and provider credentials as secrets.
-- Prefer environment-specific config handling in production.
-
----
-
-## Project status
-
-NostrMind is actively evolving. Feedback, issues, and PRs are welcome.
-
-If you want a custom deployment or a tailored signal strategy for your team, open an issue with your use case.
+This is a self-hosted worker, not a managed service. Live-provider reliability,
+relay coverage, full security posture and delivery behavior depend on the
+configuration and deployment and are not established by local tests alone.
+The repository's package metadata names MIT, but it currently has no license
+text; contact the maintainer to confirm reuse and redistribution permissions.
